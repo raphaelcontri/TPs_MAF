@@ -4,13 +4,20 @@ format: html
 editor: visual
 ---
 
+
+```{r}
+source("01_import.R")
+
+```
+
+
 # Remarques
+
 on n va pas tout faire ajd dans ce TP car beaucoup trop long,
 
+# importation des données
 
-# importation des données 
-
-## 1. que fait la commancde suivante ? 
+## 1. que fait la commancde suivante ?
 
 ```{r}
 
@@ -34,8 +41,159 @@ dta_logement_conso <- dta_logement_conso %>%
   )
 ```
 
+=\> Cette commande sert a sélectionner les vairables que nous allons utiliser dans le TP
 
-=> Cette commande sert a sélectionner les vairables que nous allons utiliser dans le TP 
+## 2. Combien y a t il de lignes au total ? Combien y a t il d’EPCI différents ?
+
+```{r}
+dim(dta_logement_conso)
+```
+
+Il y a donc `r dim(dta_logement_conso)[1]` lignes et `r dim(dta_logement_conso)[2]` colonnes.
+
+
+
+
+
+# vers une typologie des départements 
+
+
+## 3 expliuer le code 
+
+
+
+```{r}
+epci_unique_dta <- dta_logement_conso %>%
+  group_by(code_epci) %>%
+  slice_max(order_by = nombre_d_habitants, n = 1, with_ties = FALSE) %>%
+  ungroup()
+```
+
+
+roup_by(code_epci) %>% : group by de comunes  sur le code EPCI, mais sans fonctions d'aggrégations ? 
+
+
+  slice_max(order_by = nombre_d_habitants, n = 1, with_ties = FALSE)  : sélection de la ligne dans chaque group by avec le plus d'habitants (en gros pour chaque epci on sélectionne la commune avec le plus d'habitants) 
+  
+  
+  
+  ungroup() : on revient à comme avant
+  
+  donc en résumé cela consiste à associer a chaque commuen le nombre d'habitants de la commuen de l'EPCI d'appartenance avec le plus d'hbitants ? 
+
+
+Correction : En réalité, ce code réduit le jeu de données pour n'avoir qu'une seule ligne par EPCI : celle de la commune la plus peuplée de cet EPCI (la "ville-centre" ou commune principale). Le tableau epci_unique_dta aura donc exactement autant de lignes que d'EPCI distincts dans dta_logement_conso.
+
+
+
+
+## 4 : combien y a t il d'epci dans la table ? 
+
+```{r}
+nrow(epci_unique_dta)
+```
+
+=> il y a autant de communes que d'EPCI avec le group by qu'on a fait 
+
+## 5 constructino de la table de contingence 
+
+
+
+Expliquez le traitement différent des variables type superficie de logements et des variables taux de logement, notamment l’utilisation d’une moyenne pondérée.
+
+
+
+```{r}
+dept <- epci_unique_dta %>%
+  group_by(code_departement, nom_departement, nom_region) %>%
+  summarise(
+    # effectifs logement par classes de surface
+    across(starts_with("superficie_des_logements"), ~ sum(.x, na.rm = TRUE)),
+    # effectifs logement par périodes de construction
+    across(starts_with("residences_principales_"), ~ sum(.x, na.rm = TRUE)),
+    across(starts_with("conso_total"), ~ sum(.x, na.rm = TRUE)),
+    conso_totale_m_wh = sum(conso_totale_m_wh, na.rm = TRUE),
+    # moyenne pondérée par nb_sites (important !)
+    conso_moyenne_m_wh = weighted.mean(conso_moyenne_m_wh, w = nb_sites, na.rm = TRUE),
+    part_thermosensible = weighted.mean(part_thermosensible, w = nb_sites, na.rm = TRUE),
+    taux_de_logements_collectifs = weighted.mean(taux_de_logements_collectifs, w = nb_sites, na.rm = TRUE),
+    taux_de_chauffage_electrique = weighted.mean(taux_de_chauffage_electrique, w = nb_sites, na.rm = TRUE),
+    nombre_d_habitants = sum(nombre_d_habitants, na.rm = TRUE),
+    nb_sites = sum(nb_sites, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+
+dept
+```
+
+
+En passant de l’échelle EPCI à l’échelle départementale, le choix de la fonction d’agrégation dépend de la nature statistique de chaque variable :
+
+1. **Variables d'effectifs (`superficie_des_logements_*`)** : Ce sont des comptages bruts (nombre de logements par classe de surface), donc **additifs** ; on les additionne directement avec `sum()`.
+2. **Variables de taux et moyennes (`taux_de_*`, `conso_moyenne_*`)** : Ce sont des ratios non-additifs qu'on ne peut ni sommer ni moyenner simplement, sous peine de fausser le résultat.
+3. **Biais de la moyenne simple** : Un `mean()` classique accorderait autant de poids à un petit EPCI rural qu'à une grande métropole, ce qui sous- ou surestimerait la réalité du département.
+4. **Rôle de `weighted.mean()`** : Pondérer par le nombre de sites (`w = nb_sites`) permet de reconstituer mathématiquement le vrai taux ou la vraie moyenne à l'échelle départementale.
+5. **Précaution d'ordre** : Dans `summarise()`, `nb_sites = sum(nb_sites)` doit impérativement être placé **après** les `weighted.mean()` pour ne pas écraser les poids avant leur utilisation.
+
+
+
+
+
+# AFC sur les surfaces des logements
+
+
+
+
+
+
+
+## 6 Réaliser un test ud chi-2 d’indépendance pour tester l’hypothèse d’indépandance entre le département et les surfaces de logements
+
+
+```{r}
+tab_surface <- dept %>%
+  select(code_departement, nom_departement, nom_region, starts_with("superficie_des_logements"), starts_with("taux"), starts_with("conso")) %>%
+  column_to_rownames("nom_departement") |> select(-code_departement)
+
+tab_surface
+names(tab_surface)
+```
+
+
+
+test du chi2 : 
+
+
+```{r}
+# 1. Isoler uniquement les colonnes d'effectifs (le vrai tableau de contingence)
+tab_contingence <- tab_surface %>%
+  select(starts_with("superficie_des_logements"))
+
+# 2. Exécuter le test du chi-2 d'indépendance
+test_chi2 <- chisq.test(tab_contingence)
+
+# 3. Afficher le résultat
+test_chi2
+
+```
+
+
+p-value < 2.2e-16 : on rejette fortement l'hypothèse nulle ($H_0$) d'indépendance. Il existe un lien statistiquement très significatif entre le département et la répartition des logements par tranche de surface.
+
+
+*Rq* : Ces 6 colonnes ne sont pas 6 variables continues. Ce sont les 6 modalités d'une seule et même variable qualitative
+
+
+le tableau sur lequel nous avons effectué l'ACP est donc bien un tableau de contingence, avec en ligne le département (varuable département avec 93 départements) et en colonne kla variable superficie qui dispose de 6 modalités 
+
+
+
+
+
+
+
+
 
 
 
