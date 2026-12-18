@@ -1,0 +1,43 @@
+---
+title: "02_analyses"
+format: html
+editor: visual
+---
+
+# Remarques
+on n va pas tout faire ajd dans ce TP car beaucoup trop long,
+
+
+# importation des données 
+
+## 1. que fait la commancde suivante ? 
+
+```{r}
+
+dta_logement_conso <- donnees_brutes
+dta_logement_conso <- dta_logement_conso %>%
+ clean_names() %>% ## clean variable names
+  # gardez uniquement les colonnes utiles au TP (adaptez si besoin)
+  select(
+    id, operateur,
+    code_epci, nom_epci,
+    code_departement, nom_departement,
+    code_region, nom_region,
+    nb_sites, starts_with("conso"),
+    nombre_d_habitants,
+    taux_de_logements_collectifs,
+    taux_de_residences_principales,
+    starts_with("superficie_des_logements"),
+    starts_with("residences_principales_"),
+    taux_de_chauffage_electrique,
+    part_thermosensible
+  )
+```
+
+
+=> Cette commande sert a sélectionner les vairables que nous allons utiliser dans le TP 
+
+
+
+
+
