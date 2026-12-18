@@ -1,0 +1,638 @@
+---
+title: "TP4 — Explorer un jeu de données complexe : AFC et ACM"
+subtitle: "Méthodes d'analyse factorielle (MAF)"
+author: "Raphael Contri"
+date: today
+date-format: "D MMMM YYYY"
+lang: fr
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    theme: flatly
+    code-fold: false
+    embed-resources: true
+  pdf:
+    toc: true
+    number-sections: true
+execute:
+  echo: true
+  message: false
+  warning: false
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 6, fig.align = "center")
+```
+
+# Présentation
+
+Ce TP met en œuvre deux méthodes vues en cours :
+
+1. **l'AFC** (analyse factorielle des correspondances) sur un tableau de
+   contingence *départements × classes de superficie de logements*, construit
+   à partir de données de consommation énergétique des EPCI en 2023 ;
+2. **l'ACM** (analyse des correspondances multiples) sur 200 sites écologiques
+   décrits par des variables qualitatives.
+
+Les données sont chargées directement en ligne depuis le dépôt du cours :
+aucun fichier local n'est nécessaire, ce document tourne en standalone
+(il faut juste une connexion internet au moment du render).
+
+```{r packages}
+library(tidyverse)
+library(FactoMineR)
+library(factoextra)
+library(janitor)   # fonction clean_names
+```
+
+# Partie 1 — Typologie des logements : AFC
+
+## Importation des données
+
+```{r import}
+# Chargement en ligne depuis le dépôt du cours (standalone, pas de fichier local)
+url_logement <- "https://raw.githubusercontent.com/MarieEtienne/MAF/refs/heads/master/logement_conso2023.csv"
+dta_logement_conso <- read.csv(file = url_logement, header = TRUE)
+dim(dta_logement_conso)
+names(dta_logement_conso)
+```
+
+### Question 1 — Que fait la commande suivante ?
+
+```{r nettoyage}
+dta_logement_conso <- dta_logement_conso %>%
+  clean_names() %>%   # noms de variables « propres » : minuscules, sans accents ni espaces
+  select(
+    id, operateur,
+    code_epci, nom_epci,
+    code_departement, nom_departement,
+    code_region, nom_region,
+    nb_sites, starts_with("conso"),
+    nombre_d_habitants,
+    taux_de_logements_collectifs,
+    taux_de_residences_principales,
+    starts_with("superficie_des_logements"),
+    starts_with("residences_principales_"),
+    taux_de_chauffage_electrique,
+    part_thermosensible
+  )
+```
+
+**Réponse.** La commande enchaîne deux opérations :
+
+- `clean_names()` (package *janitor*) renomme toutes les colonnes dans un
+  format homogène et facile à manipuler : minuscules, accents supprimés,
+  espaces et caractères spéciaux remplacés par `_`. Par exemple
+  `Code.Département` devient `code_departement` et `Conso.totale..MWh.`
+  devient `conso_totale_m_wh`. C'est ce qui rend les `select()` suivants
+  lisibles et robustes.
+- `select()` ne conserve que les colonnes utiles au TP : l'identification
+  géographique (EPCI, département, région), les variables de consommation
+  (toutes celles qui commencent par `conso`, grâce à `starts_with()`), le
+  nombre d'habitants, les taux (logements collectifs, résidences principales,
+  chauffage électrique, part thermosensible) et les deux blocs d'effectifs
+  (superficies `superficie_des_logements...` et périodes de construction
+  `residences_principales_...`).
+
+On obtient donc un tableau allégé, avec des noms de variables prévisibles,
+prêt pour les agrégations.
+
+### Question 2 — Nombre de lignes et d'EPCI différents
+
+```{r question2}
+nrow(dta_logement_conso)
+n_distinct(dta_logement_conso$code_epci)
+```
+
+**Réponse.** Le fichier contient **1 558 lignes** pour **1 233 EPCI
+différents**. Il y a donc plus de lignes que d'EPCI : un même EPCI peut
+apparaître plusieurs fois, typiquement parce qu'il est à cheval sur plusieurs
+départements (une ligne par couple EPCI × département, parfois aussi par
+opérateur). C'est exactement le problème signalé dans l'énoncé, qu'on règle à
+la question suivante.
+
+## Vers une typologie des départements
+
+### Question 3 — Expliquer le code ligne à ligne
+
+```{r epci-unique}
+epci_unique_dta <- dta_logement_conso %>%
+  group_by(code_epci) %>%
+  slice_max(order_by = nombre_d_habitants, n = 1, with_ties = FALSE) %>%
+  ungroup()
+```
+
+**Réponse, ligne par ligne :**
+
+- `group_by(code_epci)` : on regroupe les lignes par EPCI ; toutes les
+  opérations suivantes s'appliquent **à l'intérieur de chaque groupe**.
+- `slice_max(order_by = nombre_d_habitants, n = 1, with_ties = FALSE)` : dans
+  chaque groupe, on ne garde que la ligne (`n = 1`) dont le
+  `nombre_d_habitants` est maximal ; `with_ties = FALSE` garantit qu'on ne
+  garde qu'une seule ligne même en cas d'égalité. Concrètement, on associe
+  chaque EPCI au département où il compte le plus d'habitants : c'est le
+  « choix drastique et discutable » annoncé dans l'énoncé, qui évite de
+  compter deux fois le même EPCI.
+- `ungroup()` : on retire le regroupement pour revenir à un tableau ordinaire.
+
+### Question 4 — Combien d'EPCI ?
+
+```{r question4}
+nrow(epci_unique_dta)
+```
+
+**Réponse.** On obtient **1 233 lignes**, soit un EPCI par ligne, comme
+attendu : c'est le nombre d'EPCI différents de la question 2.
+
+### Construction de la table départementale
+
+```{r dept}
+dept <- epci_unique_dta %>%
+  group_by(code_departement, nom_departement, nom_region) %>%
+  summarise(
+    # effectifs de logements par classes de surface : on additionne
+    across(starts_with("superficie_des_logements"), ~ sum(.x, na.rm = TRUE)),
+    # effectifs de logements par périodes de construction : on additionne
+    across(starts_with("residences_principales_"), ~ sum(.x, na.rm = TRUE)),
+    across(starts_with("conso_total"), ~ sum(.x, na.rm = TRUE)),
+    conso_totale_m_wh = sum(conso_totale_m_wh, na.rm = TRUE),
+    # moyennes pondérées par le nombre de sites (important !)
+    conso_moyenne_m_wh = weighted.mean(conso_moyenne_m_wh, w = nb_sites, na.rm = TRUE),
+    part_thermosensible = weighted.mean(part_thermosensible, w = nb_sites, na.rm = TRUE),
+    taux_de_logements_collectifs = weighted.mean(taux_de_logements_collectifs, w = nb_sites, na.rm = TRUE),
+    taux_de_chauffage_electrique = weighted.mean(taux_de_chauffage_electrique, w = nb_sites, na.rm = TRUE),
+    nombre_d_habitants = sum(nombre_d_habitants, na.rm = TRUE),
+    nb_sites = sum(nb_sites, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+nrow(dept)
+```
+
+On obtient **93 départements** (métropole, hors départements absents des
+données).
+
+### Question 5 — Pourquoi des traitements différents selon les variables ?
+
+**Réponse.** Parce que les variables ne sont pas de même nature :
+
+- Les variables de **superficie** (et de période de construction) sont des
+  **effectifs** : un nombre de logements. Pour passer de l'EPCI au
+  département, on **additionne** : le nombre de logements de moins de 30 m² du
+  département est la somme sur ses EPCI. C'est ce qui permet ensuite de
+  construire un vrai tableau de contingence département × superficie.
+- Les variables de type **taux** ou **moyenne** (taux de logements collectifs,
+  taux de chauffage électrique, part thermosensible, consommation moyenne par
+  site) sont des **rapports**. Les additionner n'aurait aucun sens, et une
+  moyenne simple donnerait le même poids à un petit EPCI rural et à une grande
+  métropole. On calcule donc une **moyenne pondérée par le nombre de sites**
+  (`nb_sites`, le nombre de compteurs) : chaque EPCI pèse proportionnellement
+  à sa taille dans le département. C'est l'équivalent, au niveau départemental,
+  du taux global qu'on obtiendrait si on avait les données site par site.
+
+Même logique pour les consommations totales : ce sont des volumes, on les
+additionne.
+
+## AFC sur les surfaces des logements
+
+```{r tab-surface}
+tab_surface <- dept %>%
+  select(code_departement, nom_departement, nom_region,
+         starts_with("superficie_des_logements"),
+         starts_with("taux"), starts_with("conso")) %>%
+  column_to_rownames("nom_departement") %>%
+  select(-code_departement)
+
+# Le tableau de contingence proprement dit : départements x superficies
+tab_contingence <- tab_surface %>% select(starts_with("superficie_des_logements"))
+dim(tab_contingence)
+round(prop.table(as.matrix(tab_contingence), margin = 1)[c("Paris", "Gers", "Alpes-Maritimes"), ] * 100, 1)
+```
+
+Le tableau de contingence croise **93 départements** et **6 classes de
+superficie**, pour un effectif total de **29 003 986 logements**. Les profils
+lignes sont déjà parlants : à Paris, les petites surfaces dominent, alors que
+dans le Gers ce sont les grands logements.
+
+### Question 6 — Test du $\chi^2$ d'indépendance
+
+```{r chi2}
+test_chi2 <- chisq.test(tab_contingence)
+test_chi2$statistic
+test_chi2$parameter
+test_chi2$p.value
+```
+
+**Réponse.** La statistique du $\chi^2$ vaut environ **2 741 465**, pour
+$(93-1)\times(6-1) = 460$ degrés de liberté, avec une p-value
+**quasiment nulle** (inférieure à $10^{-300}$, R affiche 0). On rejette donc
+très largement l'hypothèse d'indépendance : **la distribution des superficies
+de logements dépend fortement du département**. Attention toutefois : avec un
+effectif de 29 millions, le test est extrêmement puissant, la moindre
+différence de profil devient « significative ». Le test dit qu'il y a un lien,
+pas qu'il est fort : c'est l'AFC, via l'inertie, qui mesure l'intensité du
+lien.
+
+### Question 7 — Lien entre statistique du $\chi^2$ et inertie de l'AFC
+
+**Réponse.** Dans une AFC, l'**inertie totale** du nuage (somme de toutes les
+valeurs propres) est exactement le **$\chi^2$ rapporté à l'effectif total** :
+
+$$
+\text{Inertie totale} \;=\; \sum_s \lambda_s \;=\; \frac{\chi^2}{n}
+$$
+
+où $n$ est l'effectif total du tableau de contingence. Ici,
+$n = 29\,003\,986$ logements. On s'attend donc à une inertie totale de
+$2\,741\,465 / 29\,003\,986 \approx 0{,}0945$. C'est aussi le carré du
+$\phi$ de Cramér (à un facteur $\min(I,J)-1$ près) : une mesure d'intensité du
+lien entre les deux variables, entre 0 (indépendance) et 1.
+
+### Question 8 — AFC avec `CA` et inertie totale
+
+On lance l'AFC en déclarant la région comme variable qualitative
+supplémentaire et les taux/consommations comme variables quantitatives
+supplémentaires : elles ne participent pas à la construction des axes, mais on
+pourra les projeter ensuite (question 12).
+
+```{r afc}
+quanti_sup <- which(grepl("^(taux|conso)", names(tab_surface)))
+res_ca_surface <- CA(tab_surface, quali.sup = 1, quanti.sup = quanti_sup,
+                     graph = FALSE)
+res_ca_surface$eig
+sum(res_ca_surface$eig[, "eigenvalue"])
+```
+
+**Réponse.** L'inertie totale vaut environ **0,0945**, exactement le
+$\chi^2/n$ calculé à la question 7 : les deux calculs sont cohérents, comme
+annoncé par la théorie. L'axe 1 concentre à lui seul **91,0 %** de l'inertie,
+l'axe 2 **6,3 %**, soit **97,3 %** pour le premier plan factoriel. La
+structure est donc presque unidimensionnelle.
+
+### Question 9 — Nombre d'axes maximal et axes pertinents
+
+**Réponse.** Le nombre d'axes principaux est au plus
+$\min(I-1, J-1) = \min(92, 5) = 5$ (93 départements, 6 classes de superficie).
+En pratique, **2 axes suffisent** : ils expliquent 97,3 % de l'inertie, et
+l'axe 1 à lui seul 91 %. L'axe 3 (2,1 %) peut servir d'appoint, les axes 4 et
+5 sont négligeables (moins de 0,6 % à eux deux). C'est typique d'un tableau où
+les colonnes sont **ordonnées** (classes de superficie croissantes) : un
+gradient principal domine.
+
+```{r eboulis-afc}
+fviz_eig(res_ca_surface, addlabels = TRUE,
+         main = "Éboulis des valeurs propres — AFC superficies")
+```
+
+### Question 10 — Contributions à l'axe 1 et interprétation
+
+```{r contrib-afc}
+# Contributions des colonnes (classes de superficie) à l'axe 1
+round(res_ca_surface$col$contrib[, 1], 1)
+# Coordonnées des colonnes sur l'axe 1
+round(res_ca_surface$col$coord[, 1], 3)
+# Départements les plus contributifs à l'axe 1
+sort(round(res_ca_surface$row$contrib[, 1], 2), decreasing = TRUE)[1:10]
+# Départements extrêmes sur l'axe 1
+sort(round(res_ca_surface$row$coord[, 1], 3))[c(1:5, 89:93)]
+```
+
+**Réponse.** Côté colonnes, les classes extrêmes dominent l'axe 1 : les
+logements de **moins de 30 m²** (contribution 28,7 %) et ceux de **plus de
+100 m²** (27,8 %), suivis des 40–60 m² (16,9 %) et des 30–40 m² (16,5 %). Les
+60–80 m², proches du profil moyen, ne contribuent presque pas (1,5 %). Les
+coordonnées sont **ordonnées comme les superficies** : +0,71 pour les moins de
+30 m², +0,50 pour les 30–40, +0,31 pour les 40–60, +0,08 pour les 60–80,
+−0,18 pour les 80–100 et −0,28 pour les plus de 100 m².
+
+Côté départements, **Paris écrase les contributions avec 62,7 %** de l'axe 1 à
+lui seul : c'est l'effet combiné d'un profil très atypique (beaucoup de petites
+surfaces) et d'un poids important dans le tableau. Viennent ensuite, loin
+derrière, les Alpes-Maritimes (3,8 %) et les Bouches-du-Rhône (1,9 %). Paris
+est à l'extrémité positive (+0,70), avec les Alpes-Maritimes (+0,43), les
+Bouches-du-Rhône (+0,23) et le Rhône (+0,19) ; à l'autre extrémité, des
+départements ruraux comme le Gers (−0,45), la Meuse (−0,42) ou la Haute-Saône
+(−0,41).
+
+**L'axe 1 est donc un gradient de taille des logements, qui oppose les
+départements urbains et denses, où les petites surfaces sont
+surreprésentées, aux départements ruraux, où les grands logements dominent.**
+Le signe de l'axe est arbitraire (il peut s'inverser selon les versions), seule
+l'opposition compte. Il faut aussi garder en tête le poids de Paris : l'axe
+est en grande partie construit pour « expliquer » Paris, et il serait prudent
+de vérifier la stabilité de l'analyse en le mettant en supplémentaire.
+
+### Question 11 — Biplot filtré par la qualité de représentation
+
+```{r biplot-afc}
+rows_keep <- names(which(rowSums(res_ca_surface$row$cos2[, 1:2]) > 0.8))
+cols_keep <- names(which(rowSums(res_ca_surface$col$cos2[, 1:2]) > 0.8))
+length(rows_keep); cols_keep
+
+fviz_ca_biplot(res_ca_surface,
+               select.row = list(name = rows_keep),
+               select.col = list(name = cols_keep),
+               repel = TRUE,
+               title = "AFC départements x superficies (cos² plan 1-2 > 0,8)")
+```
+
+**Réponse.** Toutes les classes de superficie sont bien représentées dans le
+plan 1–2 (cos² de 0,87 à 0,99), ainsi que **78 départements sur 93**. Le
+graphique montre le gradient de l'axe 1 : Paris et les départements
+méditerranéens urbains du côté des petites surfaces, les départements ruraux
+du côté des grandes. L'axe 2 (6,3 %) oppose les classes intermédiaires
+(60–80 m², contribution 31 %) aux deux extrêmes : c'est un **effet Guttman**
+classique quand les colonnes sont ordonnées, l'axe 2 est en grande partie une
+fonction quadratique de l'axe 1, et il ne faut pas le sur-interpréter comme un
+deuxième thème indépendant. Les départements bien représentés mais écartés du
+graphique (cos² ≤ 0,8) sont ceux dont le profil s'explique davantage par les
+axes suivants.
+
+### Question 12 — Variables supplémentaires et lien avec la consommation
+
+```{r quanti-sup}
+plot(res_ca_surface, choix = "quanti.sup",
+     title = "Variables quantitatives supplémentaires")
+# En AFC, les coordonnees des variables quantitatives supplementaires
+# SONT leurs correlations avec les axes (il n'y a pas de $cor).
+round(res_ca_surface$quanti.sup$coord[, 1:2], 2)
+```
+
+**Réponse.** Le graphique proposé est la projection des variables
+quantitatives supplémentaires (`choix = "quanti.sup"`) : chaque variable est
+représentée par une flèche dont la direction indique sa corrélation avec les
+axes. Les corrélations avec l'axe 1 sont nettes :
+
+- **taux de chauffage électrique** : +0,62 ;
+- **taux de logements collectifs** : +0,60 ;
+- **consommation totale** : +0,61 (mais c'est surtout un effet de taille :
+  les gros départements consomment plus au total) ;
+- **consommation moyenne par site** : **−0,49**.
+
+L'information à en tirer : les départements de petites surfaces (côté Paris)
+sont aussi ceux où le logement collectif et le chauffage électrique sont les
+plus fréquents, ce qui est cohérent (immeubles urbains, chauffage électrique
+dans le collectif récent). Surtout, la consommation **moyenne par site** est
+plus élevée du côté des grands logements : on chauffe une plus grande surface,
+souvent une maison individuelle. C'est une association écologique au niveau
+départemental, pas une preuve causale au niveau du logement : le climat, le
+revenu ou l'ancienneté du parc peuvent confondre la relation, et les
+consommations totales, elles, ne reflètent guère que la population.
+
+# Partie 2 — Typologie de sites écologiques : ACM
+
+## Description des données
+
+```{r sites}
+# Chargement en ligne depuis le dépôt du cours (standalone, pas de fichier local)
+url_sites <- "https://raw.githubusercontent.com/MarieEtienne/MAF/refs/heads/master/sites_acm.csv"
+sites <- read.csv(url_sites, stringsAsFactors = TRUE)
+dim(sites)
+summary(sites)
+```
+
+### Question 1 — Nombre d'individus et de variables
+
+**Réponse.** Le jeu de données contient **200 sites** (individus) et
+**10 colonnes** : un identifiant (`Site`) et **9 variables qualitatives** —
+Milieu, Couverture, Gestion, Pression, Eau, Artificialisation, Usage,
+Richesse et Region.
+
+### Question 2 — Variables actives et supplémentaires
+
+**Réponse.** Pour construire une **typologie des sites**, les variables
+actives doivent décrire le site lui-même : son milieu, sa couverture, sa
+gestion, les pressions qu'il subit, la proximité de l'eau,
+l'artificialisation et son usage. Ce sont les **7 variables** Milieu,
+Couverture, Gestion, Pression, Eau, Artificialisation et Usage.
+
+Les deux autres variables sont mises en **supplémentaires** :
+
+- **Richesse** (écologique) : c'est la variable qu'on veut *expliquer* ou
+  *caractériser* a posteriori. Si elle participait à la construction des axes,
+  on ne pourrait plus dire que la typologie « explique » la richesse, ce
+  serait circulaire. En supplémentaire, on pourra voir où se projettent les
+  sites à richesse élevée.
+- **Region** : c'est une variable de contexte géographique. En supplémentaire,
+  on teste si la typologie est structurée régionalement, sans forcer les axes
+  à s'organiser par région.
+
+### Question 3 — Modalités rares
+
+```{r modalites-rares}
+sites %>% select(-Site) %>% lapply(table)
+```
+
+**Réponse.** Aucune modalité n'est rare au sens usuel : les effectifs vont de
+39 (Gestion = paturage) à 114 (Artificialisation = oui), soit au minimum
+près de 20 % des sites. Il n'y a donc pas de regroupement à faire. En
+revanche, comme le signale l'énoncé, certains **croisements** peuvent être peu
+fréquents (par exemple Artificialisation = oui avec Gestion =
+fauche_frequente) : ce n'est pas un problème pour l'ACM, qui travaille sur le
+tableau disjonctif complet et non sur les tableaux croisés deux à deux.
+
+## Construire une typologie des sites
+
+### Question 4 — Que signifie ACM ?
+
+**Réponse.** ACM = **analyse des correspondances multiples**. C'est
+l'extension de l'AFC à plus de deux variables qualitatives : on fait l'AFC du
+**tableau disjonctif complet** (une colonne par modalité, 1 si le site possède
+la modalité, 0 sinon), avec la métrique du $\chi^2$. Elle permet de représenter
+dans un même espace factoriel les sites et les modalités, et de dégager les
+grands gradients qui structurent les associations entre variables
+qualitatives.
+
+### Question 5 — ACM avec `MCA`
+
+```{r acm}
+# Colonnes 8 (Richesse) et 9 (Region) en supplémentaires
+res_mca <- MCA(sites %>% select(-Site),
+               quali.sup = c(8, 9),
+               graph = FALSE)
+```
+
+Ici, 7 variables actives totalisant **22 modalités** ; Richesse et Region sont
+projetées en supplémentaires.
+
+### Question 6 — Valeurs propres et inertie expliquée
+
+```{r valeurs-propres}
+round(res_mca$eig, 3)
+fviz_eig(res_mca, addlabels = TRUE, main = "Éboulis des valeurs propres — ACM sites")
+```
+
+**Réponse.** L'inertie totale vaut $(m-p)/p = (22-7)/7 \approx 2{,}14$, comme
+toujours en ACM. Les deux premiers axes ont pour valeurs propres
+$\lambda_1 \approx 0{,}43$ (**20,1 %** de l'inertie) et
+$\lambda_2 \approx 0{,}24$ (**11,3 %**), soit **31,4 %** pour le premier plan.
+Ces pourcentages paraissent faibles, mais c'est structurel en ACM : l'inertie
+est mécaniquement répartie sur $m-p = 15$ axes. Après **correction de
+Benzécri**, l'axe 1 représente environ **84 %** de l'inertie corrigée et l'axe
+2 environ 10 % : la structure est en réalité très largement
+unidimensionnelle, avec un deuxième axe d'appoint. On retiendra donc le plan
+1–2, en gardant l'axe 1 comme gradient principal.
+
+## Donner du sens aux axes
+
+### Question 7 — Modalités les plus contributrices
+
+```{r contrib-acm}
+# Axe 1
+sort(round(res_mca$var$contrib[, 1], 1), decreasing = TRUE)[1:10]
+# Axe 2
+sort(round(res_mca$var$contrib[, 2], 1), decreasing = TRUE)[1:10]
+# Coordonnées des modalités sur les deux axes
+round(res_mca$var$coord[, 1:2], 2)
+```
+
+**Réponse.** Sur l'**axe 1**, les contributions sont dominées par le milieu
+(urbain 14,0 %, rural 13,3 %), l'usage loisirs (11,5 %), l'artificialisation
+(non 9,6 %, oui 7,3 %) et la pression (forte 8,9 %, faible 8,5 %). Les
+coordonnées opposent, d'un côté, **urbain, loisirs, pression forte,
+artificialisation oui, fauche fréquente, couverture mixte**, et de l'autre
+**rural, pression faible, artificialisation non, usage agricole, pâturage,
+couverture agricole**. L'axe 1 est donc un **gradient d'anthropisation** :
+sites urbains, artificialisés et sous forte pression contre sites ruraux,
+agricoles et peu artificialisés.
+
+Sur l'**axe 2**, les contributions les plus fortes sont l'usage
+conservation (14,7 %), la gestion aucune (12,1 %), la pression moyenne
+(11,8 %), le milieu périurbain (11,6 %), le pâturage (10,7 %) et l'usage
+agricole (8,6 %). Il oppose les sites **en conservation, sans gestion,
+périurbains et sous pression moyenne** aux sites **en pâturage et à usage
+agricole** (le signe de l'axe est arbitraire). On y lit deux choses à la
+fois : un contraste de gestion (conservation sans intervention contre
+pâturage agricole) et un effet « catégories intermédiaires » du gradient
+de l'axe 1 — périurbain et pression moyenne d'un côté, milieux rural et
+urbain et pressions faible ou forte de l'autre, ce qui rappelle un effet
+Guttman. C'est donc un axe secondaire, à ne pas sur-interpréter comme un
+thème entièrement indépendant du premier. La variable Eau ne contribue
+pratiquement à aucun des deux axes : la proximité de l'eau ne structure
+pas la typologie (elle n'apparaît qu'à partir de l'axe 3).
+
+### Question 8 — Modalités les mieux représentées (cos²)
+
+```{r cos2-acm}
+cos2_plan <- rowSums(res_mca$var$cos2[, 1:2])
+sort(round(cos2_plan, 2), decreasing = TRUE)
+```
+
+**Réponse.** Les modalités les mieux représentées dans le plan 1–2 sont celles
+du gradient principal : milieu urbain (cos² ≈ 0,69) et rural (0,69), usage
+loisirs (0,55), artificialisation oui/non (0,52), pression forte (0,48) et
+faible (0,46). À l'inverse, Eau proche/éloigné (≈ 0,04), usage mixte (0,02),
+fauche tardive (0,05), couverture boisée et prairiale (≈ 0,09) sont très mal
+représentées dans ce plan : leur position sur le graphique ne doit pas être
+interprétée, elles relèvent d'axes ultérieurs ou d'aucune structure.
+
+## Visualisation
+
+### Question 8 (bis) — Modalités sur le plan factoriel (1, 2)
+
+```{r plan-modalites}
+fviz_mca_var(res_mca, repel = TRUE,
+             title = "ACM — modalités actives, plan 1-2")
+```
+
+**Réponse.** Le plan s'organise le long de l'axe 1 en un gradient continu :
+à une extrémité, le pôle urbain/artificialisé/pression forte/loisirs ; à
+l'autre, le pôle rural/agricole/pression faible/non artificialisé ; le
+périurbain se situe entre les deux sur l'axe 1, mais décalé sur l'axe 2 du
+côté conservation / sans gestion / pression moyenne, ce qui est cohérent
+avec un gradient dont les catégories intermédiaires forment l'axe 2.
+L'axe 2 sépare en plus les sites en conservation sans gestion des sites
+en pâturage à usage agricole. Les modalités proches de l'origine
+(Eau, couverture prairiale ou boisée) sont proches du profil moyen ou mal
+représentées : il ne faut pas conclure de leur proximité avec d'autres
+modalités, d'autant que la distance entre modalités de variables différentes
+ne s'interprète pas directement en ACM.
+
+### Question 9 — Individus colorés selon le Milieu
+
+```{r plan-individus}
+fviz_mca_ind(res_mca, habillage = "Milieu", addEllipses = TRUE,
+             ellipse.level = 0.95, label = "none",
+             title = "ACM — sites colorés par milieu")
+```
+
+**Réponse.** Les trois milieux se séparent nettement le long de l'axe 1 :
+les sites urbains d'un côté, les ruraux de l'autre, les périurbains au centre
+sur l'axe 1 mais nettement décalés sur l'axe 2 (côté conservation / sans
+gestion / pression moyenne). Les ellipses se recouvrent partiellement,
+surtout entre périurbain et les deux autres : il s'agit d'un **gradient**
+plutôt que de trois types étanches. Le rapport de corrélation de Milieu avec
+l'axe 1 est d'environ 0,82 : c'est la variable la plus liée au premier axe,
+ce qui confirme la lecture « anthropisation ».
+
+## Variables supplémentaires
+
+### Question 10 — Projection de Richesse et Region
+
+```{r sup-acm}
+# fviz_mca_var n'a pas d'option "quali.sup" : on projette a la main les
+# coordonnees des modalites supplementaires, avec les modalites actives
+# en fond (gris clair) pour situer Richesse et Region dans le plan.
+coord_act <- as.data.frame(res_mca$var$coord[, 1:2])
+coord_sup <- as.data.frame(res_mca$quali.sup$coord[, 1:2])
+coord_sup$modalite <- rownames(coord_sup)
+ggplot() +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_vline(xintercept = 0, linetype = "dashed", colour = "grey60") +
+  geom_point(data = coord_act, aes(x = `Dim 1`, y = `Dim 2`),
+             colour = "grey75", size = 1.5) +
+  geom_point(data = coord_sup, aes(x = `Dim 1`, y = `Dim 2`),
+             colour = "firebrick", size = 2.5) +
+  ggrepel::geom_text_repel(data = coord_sup,
+                           aes(x = `Dim 1`, y = `Dim 2`, label = modalite),
+                           colour = "firebrick", size = 3.5) +
+  labs(title = "Variables supplementaires : Richesse et Region",
+       x = "Dim 1", y = "Dim 2") +
+  theme_minimal()
+round(res_mca$quali.sup$coord[, 1:2], 2)
+round(res_mca$quali.sup$eta2[, 1:2], 3)
+```
+
+**Réponse.** Les classes de richesse se projettent de façon **ordonnée le long
+de l'axe 1** : richesse **élevée** du côté rural, peu artificialisé, faible
+pression ; richesse **faible** du côté urbain, artificialisé, forte pression ;
+richesse moyenne près de l'origine. Le rapport de corrélation de Richesse
+avec l'axe 1 est d'environ 0,38, et quasi nul avec l'axe 2 (0,02). Autrement
+dit, **la richesse écologique est associée au gradient d'anthropisation** :
+plus un site est urbanisé, artificialisé et sous pression, plus sa richesse
+tend à être faible. C'est une association, pas une démonstration causale :
+l'ACM ne dit pas quel facteur, parmi ceux qui composent le gradient, est
+responsable, et des variables non mesurées peuvent jouer.
+
+### Question 11 — Rôle de la variable Region
+
+**Réponse.** La variable Region n'a **pratiquement aucun rôle** dans la
+structuration des données : ses modalités se projettent toutes près de
+l'origine, avec des rapports de corrélation d'environ 0,01 sur l'axe 1 et
+0,02 sur l'axe 2. La typologie des sites (gradient d'anthropisation, contraste
+conservation/pâturage) se retrouve donc de façon similaire dans les quatre régions ; la
+région ne crée pas de types de sites particuliers dans cet échantillon.
+
+# Conclusion
+
+- **AFC logements** : la distribution des superficies dépend fortement du
+  département ($\chi^2/n = 0{,}0945$), selon un gradient presque
+  unidimensionnel (91 % sur l'axe 1) opposant départements urbains de petites
+  surfaces et départements ruraux de grands logements. Paris pèse très lourd
+  dans la construction de l'axe. Les variables supplémentaires montrent que
+  petites surfaces, logement collectif et chauffage électrique vont ensemble,
+  et que la consommation moyenne par site est plus élevée là où les logements
+  sont grands — association départementale à ne pas lire comme un effet
+  causal.
+- **ACM sites écologiques** : un gradient principal d'anthropisation
+  (20 % d'inertie brute, environ 84 % après correction de Benzécri) oppose
+  sites urbains artificialisés sous forte pression et sites ruraux agricoles
+  peu artificialisés ; un deuxième axe, secondaire, oppose conservation
+  sans gestion (souvent périurbain, pression moyenne) et pâturage agricole,
+  avec une part d'effet « catégories intermédiaires » du gradient principal. La richesse
+  écologique suit le gradient d'anthropisation, tandis que la région ne
+  structure pas les données.

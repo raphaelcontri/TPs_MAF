@@ -4,16 +4,16 @@ format: html
 editor: visual
 ---
 
-
 ```{r}
 source("01_import.R")
 
 ```
 
-
 # Remarques
 
 on n va pas tout faire ajd dans ce TP car beaucoup trop long,
+
+# Exercice 1
 
 # importation des données
 
@@ -51,16 +51,9 @@ dim(dta_logement_conso)
 
 Il y a donc `r dim(dta_logement_conso)[1]` lignes et `r dim(dta_logement_conso)[2]` colonnes.
 
+# vers une typologie des départements
 
-
-
-
-# vers une typologie des départements 
-
-
-## 3 expliuer le code 
-
-
+## 3 expliuer le code
 
 ```{r}
 epci_unique_dta <- dta_logement_conso %>%
@@ -69,39 +62,27 @@ epci_unique_dta <- dta_logement_conso %>%
   ungroup()
 ```
 
+roup_by(code_epci) %\>% : group by de comunes sur le code EPCI, mais sans fonctions d'aggrégations ?
 
-roup_by(code_epci) %>% : group by de comunes  sur le code EPCI, mais sans fonctions d'aggrégations ? 
+slice_max(order_by = nombre_d_habitants, n = 1, with_ties = FALSE) : sélection de la ligne dans chaque group by avec le plus d'habitants (en gros pour chaque epci on sélectionne la commune avec le plus d'habitants)
 
+ungroup() : on revient à comme avant. **Permet de passer de 1233 tdatagframes a une ligne a un sseul dataframe a 1233 lignes !**
 
-  slice_max(order_by = nombre_d_habitants, n = 1, with_ties = FALSE)  : sélection de la ligne dans chaque group by avec le plus d'habitants (en gros pour chaque epci on sélectionne la commune avec le plus d'habitants) 
-  
-  
-  
-  ungroup() : on revient à comme avant
-  
-  donc en résumé cela consiste à associer a chaque commuen le nombre d'habitants de la commuen de l'EPCI d'appartenance avec le plus d'hbitants ? 
-
+donc en résumé cela consiste à associer a chaque commuen le nombre d'habitants de la commuen de l'EPCI d'appartenance avec le plus d'hbitants ?
 
 Correction : En réalité, ce code réduit le jeu de données pour n'avoir qu'une seule ligne par EPCI : celle de la commune la plus peuplée de cet EPCI (la "ville-centre" ou commune principale). Le tableau epci_unique_dta aura donc exactement autant de lignes que d'EPCI distincts dans dta_logement_conso.
 
-
-
-
-## 4 : combien y a t il d'epci dans la table ? 
+## 4 : combien y a t il d'epci dans la table ?
 
 ```{r}
 nrow(epci_unique_dta)
 ```
 
-=> il y a autant de communes que d'EPCI avec le group by qu'on a fait 
+=\> il y a autant de communes que d'EPCI avec le group by qu'on a fait
 
-## 5 constructino de la table de contingence 
-
-
+## 5 constructino de la table de contingence
 
 Expliquez le traitement différent des variables type superficie de logements et des variables taux de logement, notamment l’utilisation d’une moyenne pondérée.
-
-
 
 ```{r}
 dept <- epci_unique_dta %>%
@@ -127,29 +108,17 @@ dept <- epci_unique_dta %>%
 dept
 ```
 
-
 En passant de l’échelle EPCI à l’échelle départementale, le choix de la fonction d’agrégation dépend de la nature statistique de chaque variable :
 
-1. **Variables d'effectifs (`superficie_des_logements_*`)** : Ce sont des comptages bruts (nombre de logements par classe de surface), donc **additifs** ; on les additionne directement avec `sum()`.
-2. **Variables de taux et moyennes (`taux_de_*`, `conso_moyenne_*`)** : Ce sont des ratios non-additifs qu'on ne peut ni sommer ni moyenner simplement, sous peine de fausser le résultat.
-3. **Biais de la moyenne simple** : Un `mean()` classique accorderait autant de poids à un petit EPCI rural qu'à une grande métropole, ce qui sous- ou surestimerait la réalité du département.
-4. **Rôle de `weighted.mean()`** : Pondérer par le nombre de sites (`w = nb_sites`) permet de reconstituer mathématiquement le vrai taux ou la vraie moyenne à l'échelle départementale.
-5. **Précaution d'ordre** : Dans `summarise()`, `nb_sites = sum(nb_sites)` doit impérativement être placé **après** les `weighted.mean()` pour ne pas écraser les poids avant leur utilisation.
-
-
-
-
+1.  **Variables d'effectifs (`superficie_des_logements_*`)** : Ce sont des comptages bruts (nombre de logements par classe de surface), donc **additifs** ; on les additionne directement avec `sum()`.
+2.  **Variables de taux et moyennes (`taux_de_*`, `conso_moyenne_*`)** : Ce sont des ratios non-additifs qu'on ne peut ni sommer ni moyenner simplement, sous peine de fausser le résultat.
+3.  **Biais de la moyenne simple** : Un `mean()` classique accorderait autant de poids à un petit EPCI rural qu'à une grande métropole, ce qui sous- ou surestimerait la réalité du département.
+4.  **Rôle de `weighted.mean()`** : Pondérer par le nombre de sites (`w = nb_sites`) permet de reconstituer mathématiquement le vrai taux ou la vraie moyenne à l'échelle départementale.
+5.  **Précaution d'ordre** : Dans `summarise()`, `nb_sites = sum(nb_sites)` doit impérativement être placé **après** les `weighted.mean()` pour ne pas écraser les poids avant leur utilisation.
 
 # AFC sur les surfaces des logements
 
-
-
-
-
-
-
 ## 6 Réaliser un test ud chi-2 d’indépendance pour tester l’hypothèse d’indépandance entre le département et les surfaces de logements
-
 
 ```{r}
 tab_surface <- dept %>%
@@ -160,10 +129,7 @@ tab_surface
 names(tab_surface)
 ```
 
-
-
-test du chi2 : 
-
+test du chi2 :
 
 ```{r}
 # 1. Isoler uniquement les colonnes d'effectifs (le vrai tableau de contingence)
@@ -178,14 +144,320 @@ test_chi2
 
 ```
 
+p-value \< 2.2e-16 : on rejette fortement l'hypothèse nulle ($H_0$) d'indépendance. Il existe un lien statistiquement très significatif entre le département et la répartition des logements par tranche de surface.
 
-p-value < 2.2e-16 : on rejette fortement l'hypothèse nulle ($H_0$) d'indépendance. Il existe un lien statistiquement très significatif entre le département et la répartition des logements par tranche de surface.
+**Rq** : Ces 6 colonnes ne sont pas 6 variables continues. Ce sont les 6 modalités d'une seule et même variable qualitative
+
+le tableau sur lequel nous avons effectué l'ACP est donc bien un tableau de contingence, avec en ligne le département (varuable département avec 93 départements) et en colonne kla variable superficie qui dispose de 6 modalités
+
+**Le résultat de ce test du chi2 justifie l'applicaiton de l'AFC !**
+
+## 7 : On a vu dans le cours que la statistique de test du Chi-2 était liée à l’inertie calculée dans l’AFC. rappeler comment c’est lié et indiquer combien vaut n dans ce cas ?
+
+l'inertie totale du nuage des profils lignes (et des profils colonnes) ets géale à phi2 c'ets a dire à la stat du chi2 dividée par n le nombre d'observations. Dans notre cas, n ets le nombre de logements dasn la base de donénnées
+
+on a le nombre de logements (c'ets bien ça : le nombre de logementz total) en sommant tout le tableau de contingence
+
+```{r}
+# Effectif total n (nombre total de logements dans le tableau de contingence)
+n <- sum(tab_contingence)
+n
 
 
-*Rq* : Ces 6 colonnes ne sont pas 6 variables continues. Ce sont les 6 modalités d'une seule et même variable qualitative
+```
+
+## 8 : réalisation de l'AFC à l'aide de la focntion CA de factormineR
+
+```{r}
+# 1. Réalisation de l'AFC sur tab_surface
+# Colonne 1 : nom_region (quali.sup)
+# Colonnes 2 à 7 : superficie_des_logements_* (actives = le tableau de contingence)
+# Colonnes 8 à 13 : taux_* et conso_* (quanti.sup)
+res_ca <- CA(
+  tab_surface,
+  quali.sup = 1,
+  quanti.sup = 8:13,
+  graph = FALSE
+)
+
+# 2. Afficher les valeurs propres (l'inertie de chaque axe)
+res_ca$eig
+
+# 3. Calculer l'inertie totale (somme de toutes les valeurs propres)
+inertie_totale <- sum(res_ca$eig[, 1])
+inertie_totale
+
+# 4. Vérification de la cohérence avec la question 7 : I = chi2 / n
+n <- sum(tab_contingence)
+phi2 <- as.numeric(test_chi2$statistic) / n
+phi2
+
+# Vérifier l'égalité (différence proche de 0)
+all.equal(inertie_totale, phi2)
+```
+
+## 9. Quel est le nombre d’axes principaux maximal ? Combien d’axes vous semblent pertinents ?
+
+Dans une AFC, le nombre maximal d'axes principaux (d'inertie non nulle) est égal à : $$\min(I - 1, J - 1)$$ où $I$ est le nombre de lignes (départements) et $J$ le nombre de colonnes actives (classes de superficie).
+
+Dans notre cas, avec $I = 93$ départements et $J = 6$ classes de superficie, le nombre maximal d'axes principaux est : $$\min(93 - 1, 6 - 1) = \min(92, 5) = \mathbf{5}$$
+
+en regardant la variance portée par lexs axes, non en déduit qu'on devrait se limiter à la première dimension. ou alors piur une meilleure visualisation on peut garder le deuxoème axe, mais en erme d'interprétation on peut garder uniquement le premier axe
+
+## 10. Quels sont les types de logement le plus contributif à l’axe 1 ? Quels sont les départements ? Quelle information représente l’axe 1 ?
+
+```{r}
+# --- COLONNES (types de logement) sur les 5 axes ---
+round(res_ca$col$contrib, 2)  # Contributions (%) sur chaque axe
+round(res_ca$col$cos2, 3)     # Qualité de représentation (cos2) sur chaque axe
+
+# --- LIGNES (départements) sur les 5 axes ---
+round(res_ca$row$contrib, 2)  # Contributions (%) sur chaque axe
+round(res_ca$row$cos2, 3)     # Qualité de représentation (cos2) sur chaque axe
 
 
-le tableau sur lequel nous avons effectué l'ACP est donc bien un tableau de contingence, avec en ligne le département (varuable département avec 93 départements) et en colonne kla variable superficie qui dispose de 6 modalités 
+```
+
+```{r}
+# 1. Tableau brut des colonnes (types de logement) sur l'axe 1
+tab_col_dim1 <- data.frame(
+  coord   = res_ca$col$coord[, 1],
+  contrib = res_ca$col$contrib[, 1],
+  cos2    = res_ca$col$cos2[, 1]
+)
+tab_col_dim1[order(-tab_col_dim1$contrib), ]
+
+# 2. Tableau brut des lignes (départements) sur l'axe 1
+tab_row_dim1 <- data.frame(
+  coord   = res_ca$row$coord[, 1],
+  contrib = res_ca$row$contrib[, 1],
+  cos2    = res_ca$row$cos2[, 1]
+)
+# Afficher les 15 départements les plus contributifs
+head(tab_row_dim1[order(-tab_row_dim1$contrib), ], 15)
+
+```
+
+L'axe 1 (qui résume à lui seul 91 % de l'inertie totale) traduit un gradient de taille des logements / d'urbanisation (effet centre-périphérie ou urbain dense vs rural) :
+
+À droite (coord \> 0) : des départements très urbains et denses (largement tirés par Paris, puis les Alpes-Maritimes, les Bouches-du-Rhône et le Rhône) caractérisés par une surreprésentation des petits logements (\< 30 m², 30–40 m², 40–60 m²).
+
+À gauche (coord \< 0) : des départements plus ruraux ou résidentiels/pavillonnaires (Vendée, Moselle, Deux-Sèvres, Dordogne, Ain, Landes) caractérisés par une surreprésentation des grands logements (\> 100 m² et 80–100 m²).
+
+## 11. Représenter sur le même graphique les lignes et les colonnes du tableau de contingence dont la qualité de représentation dépasse 0.8. Pour cela on peut s’aider de la structure suivante dans laquelle il faut juste précalculer les variables rows_keep et cols_keep
+
+```{r}
+# 1. Calculer le cos2 cumulé sur le plan (axes 1 et 2)
+row_cos2_plan <- rowSums(res_ca$row$cos2[, 1:2])
+col_cos2_plan <- rowSums(res_ca$col$cos2[, 1:2])
+
+# 2. Extraire les noms des lignes et colonnes dont le cos2 dépasse 0.8
+rows_keep <- names(row_cos2_plan[row_cos2_plan > 0.8])
+cols_keep <- names(col_cos2_plan[col_cos2_plan > 0.8])
+
+# 3. Tracer le graphique (biplot)
+fviz_ca_biplot(
+  res_ca,
+  select.row = list(name = rows_keep),
+  select.col = list(name = cols_keep),
+  repel = TRUE
+)
+
+
+```
+
+
+
+comme le second axe porte trèspeu de variance, on ne peut pas du tout interpréter le fait que eune modalité se situe en dessus ou en dessous de l'axe des abscisses. 
+
+
+## 12 On souhaite faire le lien avec des éventuelles variables supplémentaires. Quel graphique proposez vous ? Quelle information pouvons-nous en tirer ? (Indication plot avec l’option choix = “quanti.sup”).
+
+
+
+
+```{r}
+# Cercle des corrélations des variables quantitatives supplémentaires
+plot(res_ca, choix = "quanti.sup", axes = c(1, 2))
+
+```
+
+
+on tilise unc ercle de corrélation pour visualiser les varibles supplémentaires, si elles soint bien représentées ou non. On remarque que elles sont toutes vbien représentées. 
+
+
+
+on projette des varaibles qualittatives masu c'ets come si on faisait avec des variables quanti (revoir ça!! )
+
+
+
+
+
+ les résultats du cercle de corrélation semblent cohérentS 
+ 
+ Rq : il n'ya  pas de liene ntre etre une variable suppkémentaire tet être bien repréentée, tout dépend de si la variable supplémentaire est liée aux variables qui ont été utlisées pour produire l'AFC. 
+
+
+
+
+
+
+
+
+
+
+
+
+# Exercice 2
+
+
+
+## import des données 
+
+```{r}
+
+url <- "https://raw.githubusercontent.com/MarieEtienne/MAF/refs/heads/master/sites_acm.csv"
+sites_acm <- read_csv(url)
+
+```
+
+
+## 1. 
+```{r}
+dim(sites_acm)
+```
+
+
+
+**rq** : le nobre d'axes maximum est = au min(nmbre ndividu -1, nombre de modalités - nomr ede variables)
+la plupart du temps le min c'ets m-p, c'est rare que ce soit 200-1
+
+
+
+
+
+
+## 2. varaibles actives et supplémentaires 
+on pourrait ajotuer la réion mais ele ne nous intéresse pas vraiment, ce que l'on souhaite voir c'ets les caractéristiques biologiques des sitez 
+
+
+## 3. modalités rares
+
+
+```{r}
+# 1. Créer le tableau disjonctif complet (Z)
+Z <- tab.disjonctif(sites %>% select(-Site) %>% mutate(across(everything(), as.factor)))
+
+# 2. Calculer le tableau de Burt (B = Z^T * Z)
+tableau_burt <- t(Z) %*% Z
+
+# 3. Afficher proprement (dans un rendu Quarto)
+kable(tableau_burt)
+
+```
+
+
+
+
+regarder le corrigé parce qe je ne sai spas trop comment regarder les mdalités rares mdr 
+
+
+
+
+
+
+# mise en place de l'ACM
+
+## 4. ACM
+ACM = analyse en composante multiple 
+
+## 5 Faire une ACM sur les données à l’aide de la fonction MCA, (prendre garde aux variables supplémentaires)
+
+
+
+
+**pard défaut le nombre d'axes factoriels dest de 5, ce qui dans notre cas permet d'expliquer 56% de la variacne** dans notre cas. utiliser ncp en argument si pn veut le s 15 axes factoriels
+
+```{r}
+res_mca <- MCA(sites %>% select(-Site),
+               quali.sup = c(8, 9),
+               graph = FALSE)
+
+
+
+res_mca
+```
+
+
+
+## 6. Présenter les valeurs propres et commenter la part d’inertie expliquée par les premiers axes.
+
+
+
+```{r}
+round(res_mca$eig, 3)
+fviz_eig(res_mca, addlabels = TRUE, main = "Éboulis des valeurs propres — ACM sites")
+```
+
+l'intertie portée par les premiers axes est faible mais c'ets normal en ACM car L'inertie totale en ACM vaut $\frac{K}{Q} - 1$ (où $K$ est le nombre total de modalités et $Q$ le nombre de variables). Il y a donc $K - Q$ axes factoriels : comme l'inertie est répartie sur un très grand nombre d'axes, la part captée par les deux premiers est mécaniquement diluée et paraît faible.
+
+
+
+
+# Donner un sens aux axes
+
+
+
+## 7 : Identifier les modalités les plus contributrices.
+
+
+
+
+```{r}
+res_mca$var$contrib |> kable()
+```
+
+
+
+
+
+
+## 8 modalités les mieux représentées
+
+```{r}
+res_mca$var$cos2|> kable()
+```
+
+
+
+
+
+
+pour erarder les qualités de représetnation et de contriution o oeu taussi utilsier les fcntions fviz piur avoir un barplot de qualité de contribution et de représentation sur un axe. 
+
+
+
+il n'ya que quatre vri  bles avzc un cos2 > 0.5. Rq !! on peut être gros contributeur et pas si bien rerpésenté que ça!!
+
+
+
+# visualisation
+
+
+## 8. Représenter les modalités sur le plan factoriel (1,2). et discuter de leur organisation
+
+
+
+
+
+
+
+
+
+
+! revoir le truc ve cles ellipses, le faut qu'on peut avoir une varaible globalement mak représentée mais avec une modalité bien représentée (pas torp ke cas ici), lest ce qu'une modalité proche de l'irignee s tmal représentées, l'interprétation du biplot etc. 
+
+
 
 
 
